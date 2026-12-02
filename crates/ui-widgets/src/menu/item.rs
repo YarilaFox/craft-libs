@@ -83,11 +83,10 @@ impl RowInput {
         RowInput { moving, hovered, focused, keyboard, gained, started }
     }
 
-    /// Makes the row `id` the level's active row when it `runs` and the keyboard landed on it. The pointer's row is
-    /// made active by its `Menu` before the rows run (`MenuLevel::follow_pointer`); the focused row of a menu the
-    /// pointer opened is not active until the keyboard lands on it.
+    /// Makes the row `id` active when it `runs` and focus lands on it. Focus can replace a sibling's open submenu
+    /// before the keyboard starts driving this level. The pointer's row is made active by `Menu` before the rows run.
     pub(crate) fn activate(&self, ctx: &Context, id: Id, level: &MenuLevel, runs: bool) {
-        let landed = self.focused && self.keyboard && (self.gained || self.started);
+        let landed = self.focused && (self.gained || self.started) && (self.keyboard || level.sibling_submenu_open(id));
         if runs && landed && level.activate_row(id) {
             frame::request_repaint(ctx);
         }
@@ -611,8 +610,6 @@ impl Component for MenuItem<'_> {
             }
         };
         let takes_over = hovered && (!heading || rested >= AIM_REST);
-        // The focused row of a menu that the pointer opened is not active: the keyboard makes it so when focus lands on
-        // it or the keyboard starts driving the menu.
         input.activate(&ctx, cx.id, &level, enabled);
         // A disabled row is never active.
         self.active = enabled && level.is_active(cx.id);
@@ -623,7 +620,9 @@ impl Component for MenuItem<'_> {
         let typed = enabled && level.take_run(cx.id);
         let asked = enabled && (typed || cx.activation().is_some());
         if self.submenu {
-            self.opens = asked || (enabled && forward) || (enabled && takes_over);
+            // A stationary pointer should not reopen a submenu dismissed by a focus change.
+            let pointer_opens = takes_over && (moving || level.active().is_none_or(|active| active == cx.id));
+            self.opens = asked || (enabled && (forward || pointer_opens));
             if self.opens {
                 let replaces_sibling = level.sibling_submenu_open(cx.id);
                 if level.open_submenu(cx.id) {

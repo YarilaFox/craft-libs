@@ -294,12 +294,16 @@ impl MenuLevel {
         });
     }
 
-    /// The row `id` is the level's active row. Returns whether that changed it.
+    /// Focus makes `id` active and closes any sibling's submenu. Returns whether either changed.
     pub(super) fn activate_row(&self, id: Id) -> bool {
         self.with(|state| {
             let changed = state.active != Some(id);
             state.active = Some(id);
-            changed
+            let closed = state.open_submenu.as_ref().is_some_and(|open| open.row != id);
+            if closed {
+                state.open_submenu = None;
+            }
+            changed || closed
         })
     }
 

@@ -4,6 +4,7 @@ use super::flyout::GroupAt;
 use super::spec::PanelSpec;
 use crate::contract::{BodyCx, PlainData, Revision, Tracked};
 use crate::menu::PanelRow;
+use crate::runtime::env::ThemeScope;
 use crate::runtime::memory;
 use craft_behavior::dock::{Action, Permissions};
 use egui::{Context, Id, Ui};
@@ -76,6 +77,11 @@ pub trait DockPanels<P> {
     /// only when the area names a panel with `DockArea::rail_footer`; the controls remain in view while icons scroll.
     fn rail_footer(&mut self, _panel: &P, _ui: &mut Ui, _cx: &mut BodyCx<'_>) {}
 
+    /// Uses centered square cells and the supplied theme scope for the rail identified by the fixed footer.
+    fn square_rail_theme(&self, _panel: &P) -> Option<ThemeScope> {
+        None
+    }
+
     /// Shows `panel`'s footer in `ui`: a footer bar pinned under the body, across the group, that stays in view while
     /// the body scrolls (a panel's actions on everything its body lists). The dock calls it only for a panel whose
     /// spec has `PanelSpec::footer` (the default shows nothing).
@@ -99,7 +105,8 @@ pub trait DockPanels<P> {
     }
 
     /// Shows the host's controls in the header of the group holding `panels`, whose tab `active` is selected,
-    /// before its tab strip (the default shows none). It does not run for a group whose `group_view` took it.
+    /// before its tab strip or at the reading start of a centered column header (the default shows none). It does
+    /// not run for a group whose `group_view` took it.
     fn group_header(&mut self, _panels: &[P], _active: usize, _ui: &mut Ui, _cx: &mut BodyCx<'_>) {}
 
     /// The host's rows of `panel`'s menu, shown before the dock's own rows (the default has none): command rows,

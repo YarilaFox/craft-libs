@@ -99,6 +99,9 @@ pub struct DockConfig {
     /// What the icons of a docked column collapsed to icons open: flyouts, or with [`IconicMode::Rail`] the column
     /// itself, whose icons then stay beside it while it is expanded. Floating windows' icons open flyouts.
     pub iconic_mode: IconicMode,
+    /// A docked column with one titled group uses its adjacent rail as its only column bar, when the rail has
+    /// room for both its chevron and its drag band.
+    pub rail_header_only: bool,
 }
 
 impl Default for DockConfig {
@@ -121,6 +124,7 @@ impl Default for DockConfig {
             native_windows: true,
             group_order_items: false,
             iconic_mode: IconicMode::Flyouts,
+            rail_header_only: false,
         }
     }
 }
@@ -130,6 +134,13 @@ impl DockConfig {
     #[must_use]
     pub fn iconic_mode(mut self, mode: IconicMode) -> Self {
         self.iconic_mode = mode;
+        self
+    }
+
+    /// Uses the adjacent rail as the only column bar ([`DockConfig::rail_header_only`]).
+    #[must_use]
+    pub fn rail_header_only(mut self, on: bool) -> Self {
+        self.rail_header_only = on;
         self
     }
 

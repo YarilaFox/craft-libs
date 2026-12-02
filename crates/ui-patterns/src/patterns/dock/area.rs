@@ -405,6 +405,7 @@ struct Look {
     minimized: bool,
     section: Option<bool>,
     in_window: bool,
+    column_header: bool,
 }
 
 /// What a group's header shows besides its panels' bodies: the tab titles, the panel menu's rows and whether the host
@@ -905,7 +906,14 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
         let scene = self.scene;
         match node {
             Node::Tabs { panels: members, active, .. } => {
-                self.group(ui, body, members, *active, Look { minimized: false, section: None, in_window: false }, GroupAt::Show(rect));
+                self.group(
+                    ui,
+                    body,
+                    members,
+                    *active,
+                    Look { minimized: false, section: None, in_window: false, column_header: false },
+                    GroupAt::Show(rect),
+                );
             }
             Node::Stack { entries, .. } => {
                 let sections: Vec<StackSection> = entries
@@ -921,7 +929,7 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
                     for (entry, height) in entries.iter().zip(&heights) {
                         let section = Rect::from_min_size(Pos2::new(rect.left(), top), Vec2::new(rect.width(), *height));
                         top += height;
-                        let look = Look { minimized: !entry.open, section: Some(entry.open), in_window: false };
+                        let look = Look { minimized: !entry.open, section: Some(entry.open), in_window: false, column_header: false };
                         self.group(ui, inner, std::slice::from_ref(&entry.panel), 0, look, GroupAt::Show(section));
                     }
                 });
@@ -1066,7 +1074,14 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
                 .dock(self.dock)
                 .zones(scene.config.zone_rule())
                 .movable(scene.permissions(shown).movable)
-                .menu(move || panel_menu_rows(scene, &mut **panels.borrow_mut(), words, shown).0)
+                .menu(move || {
+                    let mut rows = panel_menu_rows(scene, &mut **panels.borrow_mut(), words, shown).0;
+                    if look.column_header {
+                        let label = Label::from(words.panel_auto_collapse.as_str().to_owned());
+                        rows.push(PanelRow::Item(Entry::new(GroupItem::AutoCollapse, label).checked(scene.auto_collapse)));
+                    }
+                    rows
+                })
                 .panel_menu_shown(*hosted)
                 .command_states(states.clone());
             if look.in_window {
@@ -1084,7 +1099,9 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
             if scene.config.tab_close_buttons {
                 group = group.closable();
             }
-            if scene.config.titled_headers {
+            if look.column_header {
+                group = group.column_header();
+            } else if scene.config.titled_headers {
                 group = group.titled();
             }
             if scene.config.wheel_selects_tabs {
@@ -1136,9 +1153,14 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
         let source = if floats { fitted(ui, shown) } else { rect.size() };
         if output.drag_started {
             let ctx = ui.ctx().clone();
-            let tab = drag::active::<PanelDrag>(&ctx).and_then(|drag| scene.panel(drag.panel).cloned());
-            let size = fitted(ui, tab.as_ref().unwrap_or(shown));
-            drag::amend::<PanelDrag>(&ctx, |drag| drag.source = Some(size));
+            let size = if look.column_header {
+                body.rect.size()
+            } else {
+                let tab = drag::active::<PanelDrag>(&ctx).and_then(|drag| scene.panel(drag.panel).cloned());
+                let size = fitted(ui, tab.as_ref().unwrap_or(shown));
+                drag::amend::<PanelDrag>(&ctx, |drag| drag.source = Some(size));
+                size
+            };
             drag::amend::<GroupDrag<P>>(&ctx, |drag| drag.source = Some(size));
         }
         // A tear-off inside the window is a release no spot took: it floats only with `float_on_empty_drop`.
@@ -1178,8 +1200,9 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
     }
 
     /// A group of a column, docked or in a floating window (`in_window`).
-    fn group_of(&mut self, ui: &mut Ui, body: &mut BodyCx<'_>, group: &Group<P>, at: GroupAt, in_window: bool) -> Option<f32> {
-        let look = Look { minimized: group.minimized, section: None, in_window };
+    fn group_of(&mut self, ui: &mut Ui, body: &mut BodyCx<'_>, group: &Group<P>, at: GroupAt, bar: ColumnBar) -> Option<f32> {
+        let look =
+            Look { minimized: group.minimized, section: None, in_window: bar == ColumnBar::Window, column_header: bar == ColumnBar::GroupHeader };
         self.group(ui, body, &group.panels, group.active, look, at)
     }
 
@@ -1200,7 +1223,17 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
             // (photocraft#16461). Content taller than the dock scrolls inside. Only a floating stepped window is as
             // tall as its content.
             self.report.placed.push((first.clone(), cell));
-            let at = ColumnAt { cell, edge: plan.edge, bar: ColumnBar::Own, within: body.rect, open: plan.open.clone() };
+            let bar = if self.scene.config.titled_headers
+                && !column.iconic
+                && matches!(column.groups.as_slice(), [group] if group.panels.len() == 1)
+                && self.scene.spec(first).column_header
+                && self.arrow_of(column) == ColumnArrow::Fixed
+            {
+                ColumnBar::GroupHeader
+            } else {
+                ColumnBar::Own
+            };
+            let at = ColumnAt { cell, edge: plan.edge, bar, within: body.rect, open: plan.open.clone() };
             self.column(ui, body, column, at);
         }
     }
@@ -1259,8 +1292,9 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
             return None;
         }
         let mut height = 0.0;
+        let bar = if in_window { ColumnBar::Window } else { ColumnBar::Own };
         for group in &column.groups {
-            height += self.group_of(ui, body, group, GroupAt::Measure(width), in_window).unwrap_or(0.0);
+            height += self.group_of(ui, body, group, GroupAt::Measure(width), bar).unwrap_or(0.0);
         }
         Some(height)
     }
@@ -1303,6 +1337,8 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
         let mode = if in_window { IconicMode::Flyouts } else { scene.config.iconic_mode };
         let mut icons = |cell: Rect, open: Option<P>| {
             let footer = scene.rail_footer.filter(|panel| mode == IconicMode::Rail && column.panels().any(|item| item == *panel));
+            let theme = footer.and_then(|panel| self.panels.square_rail_theme(panel));
+            let square = theme.is_some();
             let pass = RefCell::new(&mut *self);
             let draw = |ui: &mut Ui, rect: Rect, open: Option<P>| {
                 IconicColumn::new(name.clone(), dock, column, Bind::given(open), &spec)
@@ -1312,18 +1348,20 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
                     .within(within)
                     .auto_collapse(scene.auto_collapse)
                     .mode(mode)
-                    .show_flyouts_at(ui, rect, |group, at, ui, body| pass.borrow_mut().group_of(ui, body, group, at, in_window))
+                    .square_cells(square)
+                    .show_flyouts_at(ui, rect, |group, at, ui, body| pass.borrow_mut().group_of(ui, body, group, at, bar))
             };
             if let Some(panel) = footer {
-                let height = IconicSizes::of(ui.ctx()).icons_height(column) + scene.sizes.bar;
-                Panel::new(name.clone())
-                    .id(dock.with(("rail footer", panel)))
+                let view = Panel::new(name.clone());
+                let view = if let Some(theme) = theme { view.theme(theme) } else { view };
+                view.id(dock.with(("rail footer", panel)))
                     .pad(Pad::None)
                     .footer(|ui, _| {
                         // Compact rail controls leave room for the scrolling panel icons in short windows.
                         Stack::new().fill_width().gap(Gap::None).show(ui, |ui, body| pass.borrow_mut().panels.rail_footer(panel, ui, body));
                     })
                     .show_at(ui, cell, |ui, _| {
+                        let height = IconicSizes::of_scope(ui).icons_height(column) + scene.sizes.bar;
                         // design: allow[contract/allocate](the rail lays its icons out in a rect of its own: the panel body claims their height, so the host's footer sits under them)
                         let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), egui::Sense::hover());
                         draw(ui, rect, open.clone())
@@ -1339,7 +1377,7 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
             self.rail_work(output.front);
             ColumnWork { iconic: output.iconic, picked: output.picked, resized: Vec::new(), width: output.width, flyout: output.flyout }
         } else {
-            if !in_window && scene.rail_beside(column) {
+            let bar = if !in_window && scene.rail_beside(column) {
                 // The rail keeps to the dock's window edge and the expanded column shows inward of it.
                 let rail = scene.sizes.iconic_width(column, &spec).min(cell.width());
                 let at_left = (edge == DockEdge::Start) != scene.rtl;
@@ -1356,7 +1394,15 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
                 if let (Some(width), Some(first)) = (output.width, column.groups.first().and_then(|group| group.panels.first())) {
                     self.report.actions.push(Action::resize_iconic(first.clone(), Some(width)));
                 }
-            }
+                // Keep a full-width grip beside the square chevron before asking the rail to carry both actions.
+                if scene.config.rail_header_only && scene.config.titled_headers && column.groups.len() == 1 && rail >= 2.0 * scene.sizes.bar {
+                    ColumnBar::BesideRail
+                } else {
+                    bar
+                }
+            } else {
+                bar
+            };
             let shown = DockColumn::new(name, dock, column, &spec)
                 .edge(edge)
                 .bar(bar)
@@ -1364,7 +1410,7 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
                 .within(within)
                 .auto_collapse(scene.auto_collapse);
             let output = shown.show_groups_at(ui, cell, |group, rect, ui, body| {
-                self.group_of(ui, body, group, GroupAt::Show(rect), in_window);
+                self.group_of(ui, body, group, GroupAt::Show(rect), bar);
             });
             ColumnWork { iconic: output.iconic, picked: output.picked, resized: output.resized, width: output.width, flyout: None }
         };

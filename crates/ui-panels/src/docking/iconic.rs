@@ -15,7 +15,7 @@ use crate::contract::{
 };
 use crate::menu::GroupItem;
 use crate::primitives::{IconSpec, TextRun};
-use crate::runtime::env::Label;
+use crate::runtime::env::{Env, Label};
 use crate::runtime::focus::KeyUse;
 use crate::style::{ComponentStyle, Corners, GlyphRole, StyleColor, StyleCx, SurfaceKind};
 use craft_behavior::dock::{Column, DockEdge, Group};
@@ -72,6 +72,12 @@ impl IconicSizes {
     /// `StyleCx::with_root(ctx, IconicSizes::style)`.
     pub fn of(ctx: &egui::Context) -> Self {
         StyleCx::with_root(ctx, IconicSizes::style)
+    }
+
+    /// The sizes in the style of the scope containing `ui`.
+    pub fn of_scope(ui: &Ui) -> Self {
+        let env = Env::of(ui);
+        Self::style(&StyleCx::of_env(ui.ctx(), &env))
     }
 
     /// The height of the icons of `column` under its bar: a grip strip per group, a cell per panel and the room between
@@ -218,6 +224,9 @@ pub struct IconicColumn<'a, P: Value + Hash + 'static> {
     /// What the icons open: flyouts, or the column itself as a rail.
     #[prop]
     mode: IconicMode,
+    /// Centers square cells when the column shows icons alone.
+    #[prop]
+    square_cells: bool,
     /// The rect the dock may grow within, which bounds how wide its inner edge can make the column, and the rect its
     /// flyouts open in. Unset, the flyouts take the room layers opened there have (`overlay::layer_room`): around a
     /// palette window, the work area.
@@ -255,8 +264,8 @@ struct FlyoutPlan<P> {
 /// Where the parts of an iconic column sit.
 struct Plan {
     bar: Rect,
-    /// `(group, panel, rect)` of each icon cell, top to bottom: the whole row, or in a wide column the icon's square at
-    /// the reading start.
+    /// `(group, panel, rect)` of each icon cell, top to bottom: the row, its centered square, or in a wide column
+    /// the icon's square at the reading start.
     cells: Vec<(usize, usize, Rect)>,
     /// The rest of each row in a wide column, where the panel's name shows; empty in a narrow column.
     names: Vec<Rect>,
@@ -283,6 +292,7 @@ impl<'a, P: Value + Hash + Debug + 'static> IconicColumn<'a, P> {
             bar: ColumnBar::Own,
             auto_collapse: false,
             mode: IconicMode::Flyouts,
+            square_cells: false,
             within: Rect::NOTHING,
             open,
             view: None,
@@ -394,6 +404,9 @@ impl<'a, P: Value + Hash + Debug + 'static> IconicColumn<'a, P> {
                     let (icon, name) = split_row(row, sizes.cell, rtl);
                     cells.push((at, panel, icon));
                     names.push(name);
+                } else if self.square_cells {
+                    let side = row.width().min(row.height());
+                    cells.push((at, panel, Rect::from_center_size(row.center(), Vec2::splat(side))));
                 } else {
                     cells.push((at, panel, row));
                 }

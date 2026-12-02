@@ -11,7 +11,7 @@ use crate::contract::{
     Props as _, Role, Scroll, Show as _, ShowContainer as _, Sizing, WordSetCx as _,
 };
 use crate::primitives::{IconSpec, PaintShape, StrokeWidth};
-use crate::runtime::env::Label;
+use crate::runtime::env::{Label, ThemeScope};
 use crate::runtime::focus::FocusPolicy;
 use crate::runtime::overlay::CloseReason;
 use crate::style::{ComponentStyle, StyleColor, StyleCx, SurfaceKind, UiTokens};
@@ -190,6 +190,13 @@ impl<'a> Panel<'a> {
     #[must_use]
     pub fn framed(mut self) -> Self {
         self.framed = true;
+        self
+    }
+
+    /// Resolves the panel and its contents with the supplied theme scope.
+    #[must_use]
+    pub fn theme(mut self, theme: ThemeScope) -> Self {
+        self.props = self.props.theme(theme);
         self
     }
 

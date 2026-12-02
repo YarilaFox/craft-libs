@@ -9,11 +9,13 @@ use super::{PanelDrag, PanelKey, PanelTitle, Titles};
 use crate::buttons::IconButton;
 use crate::contract::overlay::Anchor;
 use crate::contract::{
-    Access, Bind, BindMut, BodyCx, Common, Component, Container, ContainerProps, ContextMenuRequest, Cx, FooterRegion, HeaderEdge, HeaderParts,
-    HeaderRegion, ListDrag, MeasureCx, MemoProps, MemoView, Name, Outbox, Outcome, OverlayUi, Overlays as _, PaintUi, PartsCx, Pointer as _,
-    PopupKind, Props as _, Role, Show as _, ShowCollection as _, ShowContainer as _, Sizing, WordSetCx as _,
+    Access, Bind, BindMut, BodyCx, Common, Component, Container, ContainerProps, ContextMenuRequest, Cx, Focus as _, FooterRegion, HeaderEdge,
+    HeaderParts, HeaderRegion, ListDrag, MeasureCx, MemoProps, MemoView, Name, Outbox, Outcome, OverlayUi, Overlays as _, PaintUi, PartsCx,
+    Pointer as _, PopupKind, Props as _, Role, Show as _, ShowCollection as _, ShowContainer as _, Sizing, WordSetCx as _,
 };
-use crate::display::{Shade, Text};
+use crate::display::{Elide, Shade, Text};
+use crate::layout::RowAlign;
+use crate::layout_components::Row;
 use crate::menu::{GroupItem, Menu, PanelMenu, PanelRow};
 use crate::runtime::commands::{self, CommandSet as _, CommandState, Commands as _};
 use crate::runtime::env::Label;
@@ -22,7 +24,7 @@ use crate::runtime::memory::sub;
 use crate::sections::FooterBar;
 use crate::style::{ComponentStyle, Corners, RuleLook, RuleWidth, StyleColor, StyleCx, SurfaceKind, TypeRole};
 use crate::tabs::{Tab, TabKind, TabStrip, TornOff};
-use craft_behavior::{CursorIcon, CursorPriority, DockSide, IconId, Metrics, PartKey, PressPhase, Sense, keyed};
+use craft_behavior::{CursorIcon, CursorPriority, DockSide, IconId, Intent, Metrics, PartKey, PressPhase, Proposal, Sense, keyed};
 use craft_theme::{ControlSize, GripMark, GripShape, Tokens};
 use egui::{Id, Pos2, Rect, Response, Ui, Vec2};
 use std::borrow::Cow;
@@ -213,6 +215,8 @@ fn grip_width(tokens: &Tokens) -> f32 {
 }
 /// The panel menu button at the header's end edge.
 pub(super) const MENU: PartKey = PartKey::new("panel_menu");
+/// A titled header's close button, at the header's end edge past the band and the panel menu button.
+const CLOSE: PartKey = PartKey::new("close");
 /// Where the group menu hangs while a context request on a tab holds it open: the request's point.
 const MENU_AT: &str = "menu_at";
 /// The point of a context request on a tab in the last pass, which opens the group menu.
@@ -350,6 +354,8 @@ pub struct DockGroup<'a, P: Clone + Hash + Send + Sync + 'static> {
     /// The header shows the shown panel's title (with its count) and a close button in place of the tab strip, as a
     /// single titled panel does: the panels are shown from a rail, not by tabs.
     titled: bool,
+    /// The grip performs the containing column's drag and opens its menu.
+    column_header: bool,
     /// The dock whose drop registry the group's spots go to.
     #[prop]
     dock: Option<Id>,
@@ -370,7 +376,7 @@ pub struct DockGroup<'a, P: Clone + Hash + Send + Sync + 'static> {
     /// The state of each panel command for the shown panel, published in the group's scope every pass.
     #[prop]
     command_states: Vec<(DockCommands, CommandState)>,
-    /// The host's items before the tab strip.
+    /// The host's items before the tab strip or the centered column title.
     #[prop(func = "FnMut(&mut egui::Ui, &mut BodyCx<'_>)")]
     extra: Option<HeaderHook<'a>>,
     /// The shown panel's footer, pinned under the body: [`footer`](DockGroup::footer).
@@ -399,6 +405,7 @@ impl<'a, P: Clone + Hash + Send + Sync + PartialEq + Debug + 'static> DockGroup<
             closable: false,
             wheel_selects_tabs: false,
             titled: false,
+            column_header: false,
             dock: None,
             zones: ZoneRule::Fraction,
             in_window: false,
@@ -423,6 +430,14 @@ impl<'a, P: Clone + Hash + Send + Sync + PartialEq + Debug + 'static> DockGroup<
         self
     }
 
+    /// Centers the title of this group, puts the host's header items at the reading start and gives the grip the
+    /// drag and context menu of the dock column it fills.
+    #[must_use]
+    pub fn column_header(mut self) -> Self {
+        self.column_header = true;
+        self.titled()
+    }
+
     /// The shown panel's footer: the closure fills a footer bar pinned under the body, across the group, that stays in
     /// view while the body scrolls. A minimized group shows none.
     #[must_use]
@@ -442,9 +457,31 @@ impl<'a, P: Clone + Hash + Send + Sync + PartialEq + Debug + 'static> DockGroup<
         IconButton::new(IconId::new("more")).size(ControlSize::Sm).popup(PopupKind::Menu).label(name)
     }
 
+    /// The shown panel a titled column header's close button closes, when it shows one.
+    fn titled_close(&self) -> Option<&PanelTitle> {
+        let shown = self.panels.as_slice().iter().find(|panel| panel.key == self.active);
+        shown.filter(|panel| self.column_header && self.titled && self.closable && panel.closable)
+    }
+
+    /// The name of a titled header's close button: "Close" and the panel's title.
+    fn close_name(panel: &PanelTitle, words: &DockWords) -> Label {
+        Label::from(words.close_panel.fill(&[("name", panel.title.as_str())]))
+    }
+
+    /// A titled header's close button's face, named for the panel it closes.
+    fn close_face(panel: &PanelTitle, words: &DockWords) -> IconButton<'static> {
+        IconButton::new(IconId::new("close")).size(ControlSize::Sm).label(Self::close_name(panel, words))
+    }
+
+    /// The room a titled header's close button takes at the end, with the gap before it.
+    fn close_room(&self, cx: &MeasureCx<'_, Self>) -> f32 {
+        self.titled_close().map_or(0.0, |panel| cx.tokens.space.gap.item + cx.face(Self::close_face(panel, &cx.words::<DockWords>())).x)
+    }
+
     /// Starts a drag of the whole group: its drop region shows the group's name.
     fn start_drag(&mut self, cx: &mut Cx<'_, Self>) {
-        start_group_drag(cx, DragUnit::Group(self.anchor.clone()), self.active, Some(self.size), Some(cx.label()));
+        let unit = if self.column_header { DragUnit::Column(self.anchor.clone()) } else { DragUnit::Group(self.anchor.clone()) };
+        start_group_drag(cx, unit, self.active, Some(self.size), Some(cx.label()));
         self.reported.drag_started = true;
     }
 }
@@ -469,8 +506,26 @@ impl<P: Clone + PartialEq + Debug + Hash + Send + Sync + 'static> Component for 
         let Some(slot) = cx.header_slot(HeaderEdge::End) else { return };
         let words = cx.words::<DockWords>();
         let flow = craft_behavior::Flow::new(slot, cx.flow.is_rtl());
+        let (slot, flow) = if let Some(panel) = self.titled_close() {
+            let close_room = self.close_room(cx);
+            let (end, rest) = flow.take_end(close_room);
+            let side = (close_room - cx.tokens.space.gap.item).max(0.0);
+            let end = craft_behavior::Flow::new(end, cx.flow.is_rtl()).take_end(side).0;
+            let button = Rect::from_center_size(end.center(), Vec2::new(side, side.min(slot.height())));
+            let _ = cx
+                .header_part(HeaderEdge::End, CLOSE, button)
+                .sense(Sense::CLICK | Sense::FOCUS)
+                .focusable()
+                .tooltip(Self::close_name(panel, &words));
+            (rest.rect(), rest)
+        } else {
+            (slot, flow)
+        };
         let (band, rest) = flow.take_start(grip_width(cx.tokens));
-        let sense = if self.movable { Sense::CLICK | Sense::DRAG | Sense::FOCUS } else { Sense::CLICK | Sense::FOCUS };
+        let mut sense = if self.movable { Sense::CLICK | Sense::DRAG | Sense::FOCUS } else { Sense::CLICK | Sense::FOCUS };
+        if self.column_header {
+            sense |= Sense::CONTEXT_CLICK;
+        }
         let _ = cx.header_part(HeaderEdge::End, GRIP, band).sense(sense).focusable();
         if self.shows_menu_button() {
             // An icon button is square: its side is the slot's room past the band and the gap.
@@ -495,7 +550,11 @@ impl<P: Clone + PartialEq + Debug + Hash + Send + Sync + 'static> Component for 
     fn access(&self, access: &mut Access, cx: &Cx<'_, Self>) {
         let words = cx.words::<DockWords>();
         if cx.part_if_declared(GRIP).is_some() {
-            access.node(GRIP, Role::BUTTON).name = Name::Text(words.move_group.fill(&[]));
+            let name = if self.column_header { words.move_column.fill(&[("name", cx.label().as_str())]) } else { words.move_group.fill(&[]) };
+            access.node(GRIP, Role::BUTTON).name = Name::Text(name);
+        }
+        if let Some(panel) = self.titled_close().filter(|_| cx.part_if_declared(CLOSE).is_some()) {
+            access.node(CLOSE, Role::BUTTON).name = Name::Text(Self::close_name(panel, &words).as_str().to_owned());
         }
         if cx.part_if_declared(MENU).is_some() {
             access.node(MENU, Role::BUTTON).name = Name::Text(words.panel_menu.as_str().to_owned());
@@ -508,8 +567,19 @@ impl<P: Clone + PartialEq + Debug + Hash + Send + Sync + 'static> Component for 
         let Some(menu) = self.menu.as_mut() else { return };
         let popup = cx.popup("panel_menu");
         let at_id = sub(cx.core.id, MENU_AT);
+        if self.column_header
+            && cx.context_part().is_some_and(|part| part.key == GRIP)
+            && let Some(grip) = cx.part_if_declared(GRIP)
+        {
+            let anchor = grip.rect.left_bottom();
+            cx.core.memory.shown::<MenuAt>(at_id).0 = Some(anchor);
+            popup.open(cx);
+            return;
+        }
         if !popup.is_open(cx) {
-            cx.core.memory.shown::<MenuAt>(at_id).0 = None;
+            if !popup.changed(cx) {
+                cx.core.memory.shown::<MenuAt>(at_id).0 = None;
+            }
             return;
         }
         let at = cx.core.memory.shown::<MenuAt>(at_id).0;
@@ -534,6 +604,9 @@ impl<P: Clone + PartialEq + Debug + Hash + Send + Sync + 'static> Component for 
         if cx.part_if_declared(MENU).is_some() {
             ui.face(MENU, Self::menu_face(cx.words::<DockWords>().panel_menu.clone()));
         }
+        if let Some(panel) = self.titled_close().filter(|_| cx.part_if_declared(CLOSE).is_some()) {
+            ui.face(CLOSE, Self::close_face(panel, &cx.words::<DockWords>()));
+        }
         ui.draw().surface(cx.rect, SurfaceKind::Frame, Corners::None);
     }
 
@@ -543,10 +616,20 @@ impl<P: Clone + PartialEq + Debug + Hash + Send + Sync + 'static> Component for 
         let asked = std::mem::take(&mut cx.core.memory.shown::<MenuAsked>(sub(cx.core.id, MENU_ASKED)).0);
         if self.menu.is_some() {
             let popup = cx.popup("panel_menu");
+            let asked = asked.or_else(|| {
+                if self.column_header && cx.active_part().is_some_and(|part| part.key == GRIP) && cx.intents().take(Intent::ContextMenu) {
+                    cx.part_if_declared(GRIP).map(|grip| grip.rect.left_bottom())
+                } else {
+                    None
+                }
+            });
             if let Some(at) = asked {
                 cx.core.memory.shown::<MenuAt>(sub(cx.core.id, MENU_AT)).0 = Some(at);
                 popup.open(cx);
             }
+        }
+        if let Some(panel) = self.titled_close().filter(|_| cx.part_activated(CLOSE).is_some()) {
+            self.reported.closed.push(panel.key);
         }
         if let Some(grip) = cx.part_if_declared(GRIP).map(|grip| grip.press) {
             self.reported.toggle_minimized |= grip.double_pressed();
@@ -601,7 +684,7 @@ impl<P: Clone + Hash + Send + Sync + PartialEq + Debug + 'static> Container for 
         } else {
             0.0
         };
-        HeaderParts::NONE.end(band + button)
+        HeaderParts::NONE.end(band + button + self.close_room(cx))
     }
 
     fn footer(&mut self, ui: &mut Ui, _: &mut BodyCx<'_>) {
@@ -639,20 +722,41 @@ impl<P: Clone + Hash + Send + Sync + PartialEq + Debug + 'static> Container for 
             .with_layout(layout, |ui| {
                 ui.spacing_mut().item_spacing.x = gap; // design: allow[style-mutation](the header lays its title cells with an egui layout and sets that layout's gap)
                 let shown = self.panels.as_slice().iter().find(|panel| panel.key == self.active);
-                if titled && let Some(panel) = shown {
-                    Text::new(panel.title.clone()).role(TypeRole::Title).show(ui);
-                    if let Some(count) = panel.count {
-                        let count = env.format().integer(u64::try_from(count).unwrap_or(u64::MAX));
-                        Text::new(count).role(TypeRole::Caption).shade(Shade::Faint).show(ui);
+                let title = |ui: &mut Ui| {
+                    if let Some(panel) = shown {
+                        let elide = if self.column_header { Elide::End } else { Elide::Off };
+                        Text::new(panel.title.clone()).role(TypeRole::Title).elide(elide).show(ui);
+                        if let Some(count) = panel.count {
+                            let count = env.format().integer(u64::try_from(count).unwrap_or(u64::MAX));
+                            Text::new(count).role(TypeRole::Caption).shade(Shade::Faint).show(ui);
+                        }
                     }
+                };
+                if titled && !self.column_header {
+                    title(ui);
                 }
                 if let Some(hook) = extra.as_mut() {
                     hook.run(ui, cx);
                 }
+                if self.column_header {
+                    // The header's child room already excludes the end parts. Center the text on the whole column.
+                    let mut room = Rect::from_x_y_ranges(ui.available_rect_before_wrap().x_range(), cx.rect.y_range());
+                    let center = cx.rect.center().x;
+                    let half = (center - room.left()).min(room.right() - center);
+                    let title_width = shown.map_or(0.0, |panel| {
+                        Text::new(panel.title.clone()).role(TypeRole::Title).elide(Elide::End).measure_in(ui, Proposal::Width(room.width())).x
+                    });
+                    if half > 0.0 && half.is_finite() && half * 2.0 >= title_width {
+                        room.min.x = center - half;
+                        room.max.x = center + half;
+                    }
+                    if room.is_positive() {
+                        Row::new().fill_width().align(RowAlign::Center).show_at(ui, room, |ui, _| title(ui));
+                    }
+                }
                 if titled {
-                    let close_name = cx.words::<DockWords>().close_panel.clone();
-                    if let Some(panel) = shown.filter(|panel| self.closable && panel.closable) {
-                        let name = Label::from(close_name.fill(&[("name", panel.title.as_str())]));
+                    if let Some(panel) = shown.filter(|panel| !self.column_header && self.closable && panel.closable) {
+                        let name = Self::close_name(panel, &cx.words::<DockWords>());
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if crate::contract::clicked(&IconButton::new(IconId::new("close")).size(ControlSize::Sm).label(name).show(ui)) {
                                 sent.push(TabEvent::Closed(panel.key));

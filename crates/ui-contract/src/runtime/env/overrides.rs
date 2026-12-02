@@ -8,13 +8,13 @@ use super::{Env, Restore, Scoped};
 use crate::runtime::egui::child;
 use craft_behavior::MotionMode;
 use craft_i18n::{Direction, WordRows, Words};
-use craft_theme::{Contrast, ControlSize, Mode, Size, ThemeDef};
+use craft_theme::{AppSizes, Contrast, ControlSize, Mode, Size, ThemeDef};
 use egui::{Context, Rect, Ui, UiBuilder};
 use std::sync::Arc;
 
 /// Token-changing values for a container: the container itself (its surface, header, rules, scroll bars, pads and
 /// focus ring), its regions and body, and every layer opened from them resolve their tokens from another theme
-/// definition, mode, contrast or density. Each value left unset is inherited.
+/// definition, mode, contrast, density or size overrides. Each value left unset is inherited.
 ///
 /// The token cache keys a definition by its `Arc` first: a caller keeps one `Arc` per definition (a draft replaced on
 /// each committed edit) and the scope resolves it once, however many frames show it.
@@ -24,6 +24,7 @@ pub struct ThemeScope {
     mode: Option<Mode>,
     contrast: Option<Contrast>,
     density: Option<Size>,
+    sizes: Option<Arc<AppSizes>>,
 }
 
 impl ThemeScope {
@@ -56,6 +57,12 @@ impl ThemeScope {
         self
     }
 
+    /// Replaces the app size overrides throughout the scope.
+    pub fn sizes(mut self, sizes: Arc<AppSizes>) -> Self {
+        self.sizes = Some(sizes);
+        self
+    }
+
     /// Puts the scope's tokens into `scoped`.
     pub(crate) fn apply(&self, ctx: &Context, scoped: &mut Scoped) {
         let mut inputs = (*scoped.token_inputs).clone();
@@ -72,6 +79,9 @@ impl ThemeScope {
         if let Some(density) = self.density {
             inputs.density = density;
         }
+        if let Some(sizes) = &self.sizes {
+            inputs.sizes = sizes.clone();
+        }
         let inherited = scoped.inherited_mut();
         inherited.tokens = tokens_for(ctx, &inputs);
         inherited.token_inputs = Arc::new(inputs);
@@ -80,7 +90,11 @@ impl ThemeScope {
 
 impl PartialEq for ThemeScope {
     fn eq(&self, other: &Self) -> bool {
-        same_def(&self.theme, &other.theme) && self.mode == other.mode && self.contrast == other.contrast && self.density == other.density
+        same_def(&self.theme, &other.theme)
+            && self.mode == other.mode
+            && self.contrast == other.contrast
+            && self.density == other.density
+            && self.sizes == other.sizes
     }
 }
 
@@ -91,6 +105,7 @@ impl std::fmt::Debug for ThemeScope {
             .field("mode", &self.mode)
             .field("contrast", &self.contrast)
             .field("density", &self.density)
+            .field("sizes", &self.sizes)
             .finish()
     }
 }

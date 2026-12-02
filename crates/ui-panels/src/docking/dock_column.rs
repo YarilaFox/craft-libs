@@ -46,17 +46,21 @@ pub enum ColumnBar {
     /// divider of its inner edge, its frame and the drop bands of its two edges: a column of a side dock.
     #[default]
     Own,
+    /// The only titled group carries the grip and menu. Dock edge resizing and drops still belong to the column.
+    GroupHeader,
+    /// The adjacent rail carries the column's bar. The expanded column keeps its frame, resize and drop bands.
+    BesideRail,
     /// The column fills a floating window, whose frame, edges and title row carry what `Own` shows: the column shows
     /// no bar, no edge divider and no frame, and registers no edge bands, since nothing goes beside a floating column.
     Window,
 }
 
 impl ColumnBar {
-    /// The height of the column's bar: the dock's bar height for `Own`, none for `Window`.
+    /// The height reserved above the groups for the column's own bar.
     pub(super) fn height(self, sizes: &DockSizes) -> f32 {
         match self {
             ColumnBar::Own => sizes.bar,
-            ColumnBar::Window => 0.0,
+            ColumnBar::GroupHeader | ColumnBar::BesideRail | ColumnBar::Window => 0.0,
         }
     }
 }
@@ -411,7 +415,7 @@ impl<P: Value + Debug + Hash + 'static> Component for DockColumn<'_, P> {
         for (key, _, divider) in dividers {
             divider::declare(cx, rect, DIVIDER, key, &divider);
         }
-        if self.bar == ColumnBar::Own {
+        if self.bar != ColumnBar::Window {
             divider::declare(cx, rect, EDGE, 0, &self.edge_divider(rect, &sizes));
         }
         self.laid = Some(plan);
@@ -439,7 +443,7 @@ impl<P: Value + Debug + Hash + 'static> Component for DockColumn<'_, P> {
                 self.resized.push((anchor.clone(), plan.heights[group]));
             }
         }
-        if own {
+        if self.bar != ColumnBar::Window {
             let edge = self.edge_divider(rect, &sizes);
             if let Some(Drag::To(coord)) = divider::pointer(cx, EDGE, 0, &edge) {
                 self.move_edge(rect, &edge, coord);
@@ -490,10 +494,10 @@ impl<P: Value + Debug + Hash + 'static> Component for DockColumn<'_, P> {
         for (key, _, divider) in plan.dividers(cx.rect, sizes.reach) {
             divider::describe(access, DIVIDER, key, &divider, words.resize.as_str(), sizes.step);
         }
-        if self.bar == ColumnBar::Own {
+        if self.bar != ColumnBar::Window {
             let edge = self.edge_divider(cx.rect, &sizes);
             divider::describe(access, EDGE, 0, &edge, words.resize.as_str(), sizes.step);
-            if self.arrow.shown() {
+            if self.bar == ColumnBar::Own && self.arrow.shown() {
                 describe_chevron(access, &self.arrow.name(&words, true));
             }
         }
@@ -553,7 +557,7 @@ impl<P: Value + Debug + Hash + 'static> DockColumn<'_, P> {
     /// Registers the drop bands of the column's two edges, for a dock column, and of the seams between its groups.
     fn register(&self, ctx: &Context, rect: Rect, rtl: bool, plan: &Plan, sizes: &DockSizes) {
         let Some(first) = self.anchor(0) else { return };
-        if self.bar == ColumnBar::Own {
+        if self.bar != ColumnBar::Window {
             register_edges(ctx, self.dock, first, rect, rtl, sizes);
         }
         let (mut before, half) = (first, sizes.seam_band * 0.5);

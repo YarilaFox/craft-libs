@@ -174,6 +174,8 @@ pub struct PanelSpec {
     /// The panel has a footer pinned under its body, which `DockPanels::footer` fills: it stays in view while the
     /// body scrolls.
     pub footer: bool,
+    /// The panel's titled header carries the column's actions when it is the only panel of a fixed docked column.
+    pub column_header: bool,
     /// A number after the panel's name on its tab, in faint type and in its accessible name ("Comments, 3"): what
     /// the panel lists.
     pub count: Option<usize>,
@@ -196,9 +198,17 @@ impl PanelSpec {
             grid: None,
             command: None,
             footer: false,
+            column_header: false,
             count: None,
             caption: None,
         }
+    }
+
+    /// Uses the titled group header for a fixed docked column that holds only this panel.
+    #[must_use]
+    pub fn column_header(mut self) -> Self {
+        self.column_header = true;
+        self
     }
 
     /// Shows `n` after the panel's name on its tab.

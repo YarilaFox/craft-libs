@@ -1,0 +1,35 @@
+name: Submenu exit fade verification
+
+on:
+  push:
+    branches: [qa/4870-submenu-exit-fade]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Test craft-libs PR 4870 at 0a82cec
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+      - name: Check out the PR commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 0a82cec0fdbeeaaaf2494892fbc5b820dfbb2493
+          persist-credentials: false
+      - name: Install native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libudev-dev libwayland-dev libxkbcommon-dev
+          rustup toolchain install stable --profile minimal
+      - name: Verify both submenu exit paths
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = 0a82cec0fdbeeaaaf2494892fbc5b820dfbb2493
+          cargo +stable test --locked -p craft-ui-widgets --test it -- leaving_a_submenu_fades_its_text_with_its_surface | tee "$RUNNER_TEMP/submenu-exit-fade.log"
+          grep -F 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/submenu-exit-fade.log"

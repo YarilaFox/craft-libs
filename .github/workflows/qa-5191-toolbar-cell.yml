@@ -1,0 +1,36 @@
+name: Editing-mode toolbar cell verification
+
+on:
+  push:
+    branches: [qa/5191-toolbar-cell]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Test the PR 5191 merge at b5bf470116
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+      - name: Check out the merge commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: b5bf47011647949edd06b32f535ca069e927d111
+          persist-credentials: false
+      - name: Install native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libudev-dev libwayland-dev libxkbcommon-dev
+          rustup toolchain install stable --profile minimal --component rustfmt
+      - name: Check formatting and the toolbar regression
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = b5bf47011647949edd06b32f535ca069e927d111
+          cargo +stable fmt -p craft-ui-panels -p craft-ui-widgets --check
+          cargo +stable test --locked -p craft-ui-panels --test it -- the_edit_toolbar_button_aligns_with_the_tool_column_while_editing | tee "$RUNNER_TEMP/toolbar-cell.log"
+          grep -F 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/toolbar-cell.log"

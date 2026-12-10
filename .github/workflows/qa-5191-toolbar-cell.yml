@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   verify:
-    name: Test PR 5191 at 84353d2bc6
+    name: Test PR 5191 at b368b2ef90
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -20,7 +20,7 @@ jobs:
       - name: Check out the PR head
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 84353d2bc6e7207ffb480a6d69086ba391e66b8a
+          ref: b368b2ef907f84a019d09418c1016aad7bda04e2
           persist-credentials: false
       - name: Install native dependencies
         run: |
@@ -30,7 +30,7 @@ jobs:
       - name: Verify the PR head and check formatting
         shell: bash
         run: |
-          test "$(git rev-parse HEAD)" = 84353d2bc6e7207ffb480a6d69086ba391e66b8a
+          test "$(git rev-parse HEAD)" = b368b2ef907f84a019d09418c1016aad7bda04e2
           cargo +stable fmt -p craft-ui-panels -p craft-ui-widgets --check
       - name: Run the workspace design lint tests
         shell: bash
@@ -45,3 +45,10 @@ jobs:
           cargo +stable test --locked -p craft-ui-panels --test it -- the_edit_toolbar_button_aligns_with_the_tool_column_while_editing | tee "$RUNNER_TEMP/toolbar-cell.log"
           grep -E '^test rails::drawer::the_edit_toolbar_button_aligns_with_the_tool_column_while_editing[[:blank:]]+\.\.\. ok$' "$RUNNER_TEMP/toolbar-cell.log"
           grep -F 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/toolbar-cell.log"
+      - name: Run the toolbar tool-picker regressions
+        shell: bash
+        run: |
+          cargo +stable test --locked -p craft-ui-widgets --test it -- bars::bar::a_tool_picker_ | tee "$RUNNER_TEMP/tool-picker.log"
+          grep -E '^test bars::bar::a_tool_picker_uses_one_named_button_for_its_icon_and_arrow[[:blank:]]+\.\.\. ok$' "$RUNNER_TEMP/tool-picker.log"
+          grep -E '^test bars::bar::a_tool_picker_arrow_fits_its_narrow_button[[:blank:]]+\.\.\. ok$' "$RUNNER_TEMP/tool-picker.log"
+          grep -F 'test result: ok. 2 passed; 0 failed;' "$RUNNER_TEMP/tool-picker.log"

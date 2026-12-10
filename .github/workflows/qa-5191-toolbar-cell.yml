@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   verify:
-    name: Test the PR 5191 merge at b5bf470116
+    name: Test PR 5191 at 3de2b99be8
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -17,20 +17,31 @@ jobs:
         uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
         with:
           egress-policy: audit
-      - name: Check out the merge commit
+      - name: Check out the PR head
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: b5bf47011647949edd06b32f535ca069e927d111
+          ref: 3de2b99be847f26494b01e9d00eedef0564f901c
           persist-credentials: false
       - name: Install native dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libfontconfig1-dev libudev-dev libwayland-dev libxkbcommon-dev
           rustup toolchain install stable --profile minimal --component rustfmt
-      - name: Check formatting and the toolbar regression
+      - name: Verify the PR head and check formatting
         shell: bash
         run: |
-          test "$(git rev-parse HEAD)" = b5bf47011647949edd06b32f535ca069e927d111
+          test "$(git rev-parse HEAD)" = 3de2b99be847f26494b01e9d00eedef0564f901c
           cargo +stable fmt -p craft-ui-panels -p craft-ui-widgets --check
+      - name: Run the workspace design lint tests
+        shell: bash
+        run: |
+          cargo +stable test --locked -p craft-design-lint --test workspace | tee "$RUNNER_TEMP/design-lint-workspace.log"
+          grep -Fx 'test mapped_crates_have_no_findings ... ok' "$RUNNER_TEMP/design-lint-workspace.log"
+          grep -Fx 'test ci_reads_cover_the_checked_paths ... ok' "$RUNNER_TEMP/design-lint-workspace.log"
+          grep -F 'test result: ok. 2 passed; 0 failed;' "$RUNNER_TEMP/design-lint-workspace.log"
+      - name: Run the editing-mode toolbar regression
+        shell: bash
+        run: |
           cargo +stable test --locked -p craft-ui-panels --test it -- the_edit_toolbar_button_aligns_with_the_tool_column_while_editing | tee "$RUNNER_TEMP/toolbar-cell.log"
+          grep -E '^test rails::drawer::the_edit_toolbar_button_aligns_with_the_tool_column_while_editing[[:blank:]]+\.\.\. ok$' "$RUNNER_TEMP/toolbar-cell.log"
           grep -F 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/toolbar-cell.log"

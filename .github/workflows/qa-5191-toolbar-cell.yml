@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   verify:
-    name: Test PR 5191 at 3de2b99be8
+    name: Test PR 5191 at 84353d2bc6
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -20,7 +20,7 @@ jobs:
       - name: Check out the PR head
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 3de2b99be847f26494b01e9d00eedef0564f901c
+          ref: 84353d2bc6e7207ffb480a6d69086ba391e66b8a
           persist-credentials: false
       - name: Install native dependencies
         run: |
@@ -30,7 +30,7 @@ jobs:
       - name: Verify the PR head and check formatting
         shell: bash
         run: |
-          test "$(git rev-parse HEAD)" = 3de2b99be847f26494b01e9d00eedef0564f901c
+          test "$(git rev-parse HEAD)" = 84353d2bc6e7207ffb480a6d69086ba391e66b8a
           cargo +stable fmt -p craft-ui-panels -p craft-ui-widgets --check
       - name: Run the workspace design lint tests
         shell: bash

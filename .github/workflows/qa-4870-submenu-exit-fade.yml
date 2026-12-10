@@ -9,9 +9,11 @@ permissions:
 
 jobs:
   verify:
-    name: Test craft-libs PR 4870 at 0a82cec
+    name: Test craft-libs PR 4870 at 739e5aa2b2
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      CRAFT_UI_AUDIT_REPLAY: '1'
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
@@ -20,16 +22,23 @@ jobs:
       - name: Check out the PR commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 0a82cec0fdbeeaaaf2494892fbc5b820dfbb2493
+          ref: 739e5aa2b2ef9baf9e3032b14cd31a5a2e0f3834
           persist-credentials: false
       - name: Install native dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libfontconfig1-dev libudev-dev libwayland-dev libxkbcommon-dev
           rustup toolchain install stable --profile minimal
-      - name: Verify both submenu exit paths
+      - name: Verify the submenu fade under replay audit
         shell: bash
         run: |
-          test "$(git rev-parse HEAD)" = 0a82cec0fdbeeaaaf2494892fbc5b820dfbb2493
-          cargo +stable test --locked -p craft-ui-widgets --test it -- leaving_a_submenu_fades_its_text_with_its_surface | tee "$RUNNER_TEMP/submenu-exit-fade.log"
+          test "$(git rev-parse HEAD)" = 739e5aa2b2ef9baf9e3032b14cd31a5a2e0f3834
+          cargo +stable test --locked -p craft-ui-widgets --test it -- menu::bar::leaving_a_submenu_fades_its_text_with_its_surface --exact | tee "$RUNNER_TEMP/submenu-exit-fade.log"
+          grep -E '^test menu::bar::leaving_a_submenu_fades_its_text_with_its_surface[[:blank:]]+\.\.\. ok$' "$RUNNER_TEMP/submenu-exit-fade.log"
           grep -F 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/submenu-exit-fade.log"
+      - name: Verify preset-picker close and reopen under replay audit
+        shell: bash
+        run: |
+          cargo +stable test --locked -p craft-ui-patterns --test it -- presets::picker::a_click_picks_and_closes_and_escape_closes_keeping_the_value --exact | tee "$RUNNER_TEMP/preset-picker.log"
+          grep -E '^test presets::picker::a_click_picks_and_closes_and_escape_closes_keeping_the_value[[:blank:]]+\.\.\. ok$' "$RUNNER_TEMP/preset-picker.log"
+          grep -F 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/preset-picker.log"

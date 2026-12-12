@@ -1,0 +1,53 @@
+name: Dock header and thumbnail verification
+
+on:
+  push:
+    branches: [qa/5362-dock-headers]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.repository == 'YarilaFox/craft-libs'
+    name: Test PR 5362 at e33b6d11a5
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+      - name: Check out the exact PR head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: e33b6d11a51a7f96907bc378deb0ec17a6001844
+          persist-credentials: false
+      - name: Install native dependencies and Rust
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libudev-dev libwayland-dev libxkbcommon-dev
+          rustup toolchain install stable --profile minimal --component rustfmt
+      - name: Verify the source and formatting
+        run: |
+          test "$(git rev-parse HEAD)" = e33b6d11a51a7f96907bc378deb0ec17a6001844
+          cargo +stable fmt -p craft-pages -p craft-review -p craft-ui-panels -p craft-ui-patterns --check
+      - name: Test all four changed crates and require the regressions to run
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/dock-5362.log"
+          cargo +stable test --locked -p craft-pages -p craft-review -p craft-ui-panels -p craft-ui-patterns \
+            --features craft-pages/suite,craft-review/suite | tee "$log"
+          for trial in \
+            tab_follows_the_centered_headers_controls_in_reading_order \
+            accesskit_reads_centered_header_parts_from_start_to_end \
+            a_centered_heading_moves_below_controls_when_its_title_alone_would_fit \
+            a_leading_panel_menu_leaves_header_text_and_actions_available_at_both_widths \
+            an_empty_panel_says_what_to_do_next
+          do
+            grep -E "^test (.*::)?${trial}[[:blank:]]+\.\.\. ok$" "$log"
+          done
